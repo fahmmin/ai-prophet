@@ -152,8 +152,15 @@ class GeminiClient(LLMClient):
                 }
             }
 
-        # Build URL
-        url = f"{self.BASE_URL}/models/{self.model}:generateContent?key={self.api_key}"
+        # Apply response_format overrides into generationConfig (BUG 11).
+        # gemini_agent.py passes responseMimeType + responseSchema here; without
+        # this merge those constraints are silently ignored by the API.
+        if request.response_format:
+            body["generationConfig"].update(request.response_format)
+
+        # Build URL — key goes in a header, NOT the query string, so it never
+        # appears in proxy logs, httpx exception tracebacks, or server access logs.
+        url = f"{self.BASE_URL}/models/{self.model}:generateContent"
 
         # Retry loop for rate limits
         last_error: Exception | None = None
@@ -167,7 +174,11 @@ class GeminiClient(LLMClient):
         for attempt in range(self.max_retries):
             try:
                 attempt_start = time.monotonic()
-                response = self.http_client.post(url, json=body)
+                response = self.http_client.post(
+                    url,
+                    json=body,
+                    headers={"x-goog-api-key": self.api_key},
+                )
                 attempt_duration = time.monotonic() - attempt_start
                 logger.info(
                     f"[GEMINI] HTTP response status={response.status_code} "
