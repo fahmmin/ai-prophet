@@ -134,13 +134,14 @@ class ActionStage(PipelineStage):
                 else:
                     logger.debug(f"No intent for {market_id} (HOLD or size below min)")
             except Exception as e:
-                logger.error(f"Trade decision failed for {market_id}: {e}", exc_info=True)
-                return StageResult(
-                    stage_name=self.name,
-                    success=False,
-                    data={"intents": intents, "decisions": decisions},
-                    error=f"Trade decision failed for {market_id}: {e}",
+                # Per-market failure: log and skip, don't kill the whole tick.
+                # Other markets with valid forecasts should still reach the
+                # intent list.
+                logger.error(
+                    f"Trade decision failed for {market_id}: {e} — skipping market",
+                    exc_info=True,
                 )
+                continue
 
         logger.info(f"Action stage complete: {len(intents)} intents from {len(forecasts)} forecasts")
 

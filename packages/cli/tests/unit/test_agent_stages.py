@@ -5,6 +5,7 @@ from decimal import Decimal
 from unittest.mock import MagicMock
 
 import pytest
+
 from ai_prophet.trade.agent.stages import ActionStage, SearchStage, StageResult
 from ai_prophet.trade.core.tick_context import CandidateMarket
 
@@ -330,3 +331,52 @@ def test_action_stage_generates_buy_yes_intent(mock_llm_client):
     assert intent["side"] == "YES"
     assert intent["market_id"] == "market_1"
     assert float(intent["shares"]) > 0
+
+
+def test_action_stage_soft_skips_bad_market_keeps_good_intent(mock_llm_client):
+    """One failing market must not drop intents from other markets."""
+    # First call raises (bad schema, transient error, etc.); second succeeds.
+    mock_llm_client.generate_json.side_effect = [
+        RuntimeError("schema validation failed"),
+        {"recommendation": "BUY_YES", "size_usd": 100.0, "rationale": "Edge"},
+    ]
+
+    stage = ActionStage(llm_client=mock_llm_client, min_size_usd=1.0)
+
+    tick_ctx = MagicMock()
+    tick_ctx.run_id = "test_run"
+    tick_ctx.tick_ts = datetime(2026, 1, 20, 6, 0, 0, tzinfo=UTC)
+    tick_ctx.cash = Decimal("10000.0")
+    tick_ctx.candidates = [
+        CandidateMarket(
+            market_id=f"market_{i}",
+            question=f"Q{i}?",
+            description="",
+            resolution_time=datetime(2026, 2, 1, 0, 0, 0, tzinfo=UTC),
+            yes_bid=0.45, yes_ask=0.55, yes_mark=0.50,
+            no_bid=0.45, no_ask=0.55, no_mark=0.50,
+            volume_24h=1000.0,
+            quote_ts=datetime(2026, 1, 20, 5, 30, 0, tzinfo=UTC),
+        )
+        for i in (1, 2)
+    ]
+
+    previous_results = {
+        "forecast": StageResult(
+            stage_name="forecast",
+            success=True,
+            data={
+                "forecasts": {
+                    "market_1": {"p_yes": 0.75, "rationale": "bad downstream"},
+                    "market_2": {"p_yes": 0.80, "rationale": "good"},
+                }
+            },
+        )
+    }
+
+    result = stage.execute(tick_ctx, previous_results)
+
+    # Stage succeeds overall; only the healthy market yields an intent.
+    assert result.success is True
+    assert len(result.data["intents"]) == 1
+    assert result.data["intents"][0]["market_id"] == "market_2"

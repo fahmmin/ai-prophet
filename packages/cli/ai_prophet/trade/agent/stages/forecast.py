@@ -108,11 +108,21 @@ class ForecastStage(PipelineStage):
                 forecast = self._generate_forecast(market_id, summary, tick_ctx)
 
                 # Normalize obvious LLM misformats before validation.
-                if "p_yes" in forecast:
+                # Only accept the clear percent-scale case (p > 1). Values in
+                # (0, 1] are assumed to already be probabilities; the "85" vs
+                # "0.85" ambiguity cannot be resolved silently.
+                p = forecast.get("p_yes")
+                if isinstance(p, (int, float)) and 1.0 < p <= 100.0:
+                    logger.warning(f"Normalizing p_yes {p} -> {p / 100} for {market_id}")
+                    forecast["p_yes"] = p / 100
                     p = forecast["p_yes"]
-                    if isinstance(p, (int, float)) and 1.0 < p <= 100.0:
-                        logger.warning(f"Normalizing p_yes {p} -> {p / 100} for {market_id}")
-                        forecast["p_yes"] = p / 100
+
+                # Strict bounds check — schema validation also runs below, but
+                # catching here lets us soft-skip a single bad market instead
+                # of killing the whole tick.
+                if not isinstance(p, (int, float)) or not (0.0 <= p <= 1.0):
+                    logger.error(f"Invalid p_yes={p!r} for {market_id}; skipping market")
+                    continue
 
                 logger.debug(f"Forecast for {market_id}: p_yes={forecast['p_yes']:.3f}")
 
@@ -121,13 +131,14 @@ class ForecastStage(PipelineStage):
                 forecasts[market_id] = forecast
                 logger.info(f"Completed forecast for {market_id}: p_yes={forecast['p_yes']:.3f}")
             except Exception as e:
-                logger.error(f"Forecast failed for {market_id}: {e}", exc_info=True)
-                return StageResult(
-                    stage_name=self.name,
-                    success=False,
-                    data={"forecasts": forecasts},
-                    error=f"Forecast failed for {market_id}: {e}",
+                # Per-market failure should not kill the whole tick. Log and
+                # continue so other markets still get forecasts, which the
+                # action stage (and live-betting callback) can still act on.
+                logger.error(
+                    f"Forecast failed for {market_id}: {e} — skipping market",
+                    exc_info=True,
                 )
+                continue
 
         logger.info(f"Forecast stage complete: {len(forecasts)} probability forecasts generated")
 
