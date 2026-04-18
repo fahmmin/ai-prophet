@@ -93,7 +93,7 @@ class KalshiAdapter(ExchangeAdapter):
         from cryptography.hazmat.primitives.asymmetric import padding
 
         private_key = self._load_private_key()
-        timestamp_str = str(int(datetime.now().timestamp() * 1000))
+        timestamp_str = str(int(datetime.now(UTC).timestamp() * 1000))
         msg_string = timestamp_str + method.upper() + path
 
         signature = private_key.sign(
