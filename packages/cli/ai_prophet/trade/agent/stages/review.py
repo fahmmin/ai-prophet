@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import textwrap
 from collections.abc import Sequence
 
 from ai_prophet.trade.core import TickContext
@@ -134,9 +135,12 @@ class ReviewStage(PipelineStage):
         Returns:
             Review decision matching review.schema.json
         """
-        # Build candidate summary with bid/ask spread
+        # Build candidate summary with bid/ask spread. Use textwrap.shorten to
+        # avoid mid-word cuts that silently drop signal (e.g. "Trump wins Ari…"
+        # instead of "Trump wins Arizona primary").
         candidates_text = "\n".join([
-            f"{m.market_id} | {m.question[:80]} | {m.yes_bid:.2f}/{m.yes_ask:.2f} | ${m.volume_24h:.0f}"
+            f"{m.market_id} | {textwrap.shorten(m.question, width=80, placeholder='…')} "
+            f"| {m.yes_bid:.2f}/{m.yes_ask:.2f} | ${m.volume_24h:.0f}"
             for m in candidates
         ])
 
