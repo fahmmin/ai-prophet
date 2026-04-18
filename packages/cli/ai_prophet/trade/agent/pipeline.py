@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 
 from ai_prophet_core.client import ServerAPIClient
@@ -167,6 +168,23 @@ class AgentPipeline:
         stage_results: dict[str, StageResult] = {}
 
         for stage_idx, stage in enumerate(self.stages):
+            # Deadline guard: abort before starting a slow stage if less than
+            # 30 s remain until submission_deadline. Without this, a tick with
+            # many markets can finish generating intents after the deadline and
+            # have every submitted intent rejected server-side.
+            if tick_ctx.submission_deadline is not None:
+                remaining_s = (tick_ctx.submission_deadline - datetime.now(UTC)).total_seconds()
+                if remaining_s < 30:
+                    logger.warning(
+                        "Submission deadline in %.0fs — aborting pipeline before %s stage "
+                        "(completed %d/%d stages)",
+                        remaining_s,
+                        stage.name,
+                        stage_idx,
+                        len(self.stages),
+                    )
+                    break
+
             vprint(f"\n{'#'*60}\n# STAGE {stage_idx+1}/{len(self.stages)}: {stage.name.upper()}\n{'#'*60}")
 
             # Call progress callback if provided
