@@ -420,7 +420,10 @@ class ServerAPIClient:
         """Fetch forecast events. status: 'all', 'open', or 'closed'."""
         response = self._get("/forecast/events", params={"status": status})
         payload = response.json()
-        return [ForecastEventResponse.model_validate(item) for item in payload]
+        try:
+            return [ForecastEventResponse.model_validate(item) for item in payload]
+        except ValidationError as exc:
+            raise APIValidationError(f"Invalid forecast events response: {exc}") from exc
 
     def submit_forecast(
         self,
@@ -471,7 +474,10 @@ class ServerAPIClient:
         """Fetch the forecast leaderboard."""
         response = self._get("/forecast/scores")
         payload = response.json()
-        return [ForecastScoreEntry.model_validate(item) for item in payload]
+        try:
+            return [ForecastScoreEntry.model_validate(item) for item in payload]
+        except ValidationError as exc:
+            raise APIValidationError(f"Invalid leaderboard response: {exc}") from exc
 
     # --- Utilities ------------------------------------------------------------
 

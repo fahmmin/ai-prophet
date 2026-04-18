@@ -188,3 +188,46 @@ def test_get_market_snapshot_passes_as_of_query(monkeypatch):
     assert captured["path"] == "/candidates/asof"
     assert captured["params"] == {"as_of_ts": requested_asof.isoformat()}
     assert snapshot.candidate_set_id == "snap_123"
+
+
+# ── BUG 12: list-endpoint ValidationError must be wrapped ─────────────────
+
+def test_get_forecast_events_wraps_bad_item_as_api_validation_error(monkeypatch):
+    """A malformed item in the events list must raise APIValidationError, not
+    a raw pydantic.ValidationError — so callers can catch it uniformly."""
+    client = ServerAPIClient("https://example.test")
+
+    def fake_request(method, path, **kwargs):
+        # One item is missing required fields — will fail model_validate
+        return httpx.Response(200, json=[{"broken": True}])
+
+    monkeypatch.setattr(client.client, "request", fake_request)
+
+    with pytest.raises(APIValidationError, match="Invalid forecast events response"):
+        client.get_forecast_events()
+
+
+def test_get_forecast_leaderboard_wraps_bad_item_as_api_validation_error(monkeypatch):
+    """Same contract for the leaderboard endpoint."""
+    client = ServerAPIClient("https://example.test")
+
+    def fake_request(method, path, **kwargs):
+        return httpx.Response(200, json=[{"broken": True}])
+
+    monkeypatch.setattr(client.client, "request", fake_request)
+
+    with pytest.raises(APIValidationError, match="Invalid leaderboard response"):
+        client.get_forecast_leaderboard()
+
+
+def test_get_forecast_events_returns_list_on_valid_response(monkeypatch):
+    """Valid responses must still deserialise correctly after the wrapping."""
+    client = ServerAPIClient("https://example.test")
+
+    def fake_request(method, path, **kwargs):
+        return httpx.Response(200, json=[])  # empty list is valid
+
+    monkeypatch.setattr(client.client, "request", fake_request)
+
+    result = client.get_forecast_events()
+    assert result == []
