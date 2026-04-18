@@ -125,6 +125,72 @@ def test_search_stage_without_search_client_returns_explicit_no_search_summary()
     llm_client.generate_json.assert_not_called()
 
 
+def test_search_stage_soft_skips_bad_market_keeps_good_summary():
+    """LLM summarization failure on one market must not kill other markets.
+
+    _execute_searches already catches per-query errors. The outer except
+    triggers when _summarize_results (the LLM call) raises -- previously
+    that returned success=False and dropped the whole tick.
+    """
+    llm_client = MagicMock()
+    mock_search = MagicMock()
+    mock_search.search.return_value = [
+        {"title": "Result", "snippet": "Data", "url": "http://x.com"}
+    ]
+    # LLM fails for market_1, succeeds for market_2
+    llm_client.generate_json.side_effect = [
+        RuntimeError("LLM token limit exceeded"),
+        {"summary": "Market 2 looks bullish.", "key_points": ["point"], "open_questions": []},
+    ]
+
+    from ai_prophet.trade.agent.stages.search import SearchStage as _SearchStage
+    stage = _SearchStage(
+        llm_client=llm_client,
+        search_client=mock_search,
+        max_queries_per_market=1,
+        max_results_per_query=3,
+    )
+
+    tick_ctx = MagicMock()
+    tick_ctx.candidates = [
+        CandidateMarket(
+            market_id=f"market_{i}",
+            question=f"Q{i}?",
+            description="",
+            resolution_time=datetime(2026, 2, 1, 0, 0, 0, tzinfo=UTC),
+            yes_bid=0.45, yes_ask=0.55, yes_mark=0.50,
+            no_bid=0.45, no_ask=0.55, no_mark=0.50,
+            volume_24h=1000.0,
+            quote_ts=datetime(2026, 1, 20, 5, 30, 0, tzinfo=UTC),
+        )
+        for i in (1, 2)
+    ]
+
+    previous_results = {
+        "review": StageResult(
+            stage_name="review",
+            success=True,
+            data={
+                "review": [
+                    {"market_id": "market_1", "priority": 80, "queries": ["q1"], "rationale": "r"},
+                    {"market_id": "market_2", "priority": 70, "queries": ["q2"], "rationale": "r"},
+                ]
+            },
+        )
+    }
+
+    result = stage.execute(tick_ctx, previous_results)
+
+    # Stage succeeds overall; both markets have summaries
+    assert result.success is True
+    assert "market_1" in result.data["summaries"]
+    assert "market_2" in result.data["summaries"]
+    # market_1 gets an error empty summary, not a hard failure
+    assert "Search error" in result.data["summaries"]["market_1"]["open_questions"][0]
+    # market_2 has the real LLM summary
+    assert result.data["summaries"]["market_2"]["summary"] == "Market 2 looks bullish."
+
+
 def test_action_stage_hold_recommendation(tick_ctx, mock_llm_client):
     """Test action stage with LLM returning HOLD generates no intent.
 

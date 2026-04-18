@@ -143,13 +143,18 @@ class SearchStage(PipelineStage):
                 summaries[market_id] = summary
                 logger.info(f"Completed search for {market_id}")
             except Exception as e:
-                logger.error(f"Search failed for {market_id}: {e}", exc_info=True)
-                return StageResult(
-                    stage_name=self.name,
-                    success=False,
-                    data={"summaries": summaries},
-                    error=f"Search failed for {market_id}: {e}",
+                # Per-market failure must not kill the whole tick. Log and
+                # continue so other markets still get summaries and reach
+                # the forecast stage.
+                logger.error(
+                    f"Search failed for {market_id}: {e} — using empty summary",
+                    exc_info=True,
                 )
+                summaries[market_id] = self._empty_search_summary(
+                    question=question,
+                    reason=f"Search error: {e}",
+                )
+                continue
 
         logger.info(f"Search stage complete: {len(summaries)} summaries generated")
 
